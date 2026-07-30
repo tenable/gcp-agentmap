@@ -1,0 +1,6 @@
+# Dependencies for scripts/scrape_service_agents.py.
+# build.py needs none of these — it is standard-library only.
+#
+#   pip install -r scripts/requirements.txt
+requests>=2.31
+beautifulsoup4>=4.12

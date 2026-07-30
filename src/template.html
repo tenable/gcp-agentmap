@@ -1,0 +1,1754 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AgentMap — GCP Service Agent Permission Explorer</title>
+<meta name="description" content="Interactive map of Google Cloud service agent roles and the cross-service permissions they hold — for spotting privilege-escalation surface." />
+<style>
+:root {
+  --bg: #0a0e17;
+  --bg-elev: #0f1626;
+  --bg-panel: #0d1320;
+  --bg-input: #0a0f1a;
+  --bg-hover: rgba(255,255,255,.04);
+  --border: rgba(255,255,255,.08);
+  --border-strong: rgba(255,255,255,.14);
+
+  --text: #f1f5f9;
+  --text-2: #9aa7bd;
+  --text-3: #5d6b82;
+
+  --svc: #38bdf8;
+  --role: #4ade80;
+  --dep: #fb923c;
+  --accent: #818cf8;
+
+  --crit: #f87171;
+  --high: #fbbf24;
+
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  --shadow: 0 8px 30px rgba(0,0,0,.45);
+  --r: 10px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button { font-family: inherit; }
+::selection { background: rgba(129,140,248,.35); }
+
+/* scrollbars */
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: rgba(255,255,255,.1); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.2); background-clip: padding-box; }
+
+/* ============================== LAYOUT ============================== */
+#app {
+  display: grid;
+  grid-template-rows: 52px 1fr;
+  grid-template-columns: 320px 1fr;
+  grid-template-areas: "top top" "side main";
+  height: 100vh;
+  width: 100vw;
+}
+
+/* ----- Top bar ----- */
+header#topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  z-index: 40;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand .logo {
+  width: 28px; height: 28px; border-radius: 7px;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--svc), var(--accent));
+  color: #04070d;
+}
+.brand .logo svg { width: 17px; height: 17px; }
+.brand .title { font-size: 15px; font-weight: 700; letter-spacing: -.01em; }
+.brand .title b { color: var(--svc); }
+.brand .tag {
+  font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--text-3); border: 1px solid var(--border); border-radius: 5px;
+  padding: 2px 6px; margin-left: 2px;
+}
+.topbar-spacer { flex: 1; }
+
+.global-search {
+  position: relative; width: min(440px, 38vw);
+}
+.global-search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--text-3); pointer-events: none; }
+.global-search input {
+  width: 100%; height: 34px;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text); font-size: 13px; padding: 0 70px 0 34px; outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.global-search input:focus { border-color: var(--svc); box-shadow: 0 0 0 3px rgba(56,189,248,.12); }
+.global-search input::placeholder { color: var(--text-3); }
+/* hide the browser's native search clear button — we render our own (.gs-clear) */
+.global-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.gs-meta {
+  position: absolute; right: 30px; top: 50%; transform: translateY(-50%);
+  font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.gs-clear {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; color: var(--text-3); cursor: pointer; font-size: 17px;
+  line-height: 1; padding: 2px; display: none;
+}
+.gs-clear:hover { color: var(--text); }
+.global-search.has-value .gs-clear { display: block; }
+
+/* inline clear button for the filter field */
+.perm-search #filterSearch { padding-right: 28px; }
+.filter-clear {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; color: var(--text-3); cursor: pointer; font-size: 16px;
+  line-height: 1; padding: 2px; display: none;
+}
+.filter-clear:hover { color: var(--text); }
+.perm-search.has-value .filter-clear { display: block; }
+
+.icon-btn {
+  height: 34px; min-width: 34px; padding: 0 11px;
+  display: inline-flex; align-items: center; gap: 7px; justify-content: center;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text-2); font-size: 12.5px; font-weight: 500; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.icon-btn:hover { background: var(--bg-hover); color: var(--text); border-color: var(--border-strong); }
+.icon-btn svg { width: 15px; height: 15px; }
+
+/* Tenable logo, far right of the top bar */
+.tenable-logo {
+  display: inline-flex; align-items: center; margin-left: 4px; padding-left: 14px;
+  border-left: 1px solid var(--border); opacity: .85; transition: opacity .15s;
+}
+.tenable-logo:hover { opacity: 1; }
+.tenable-logo svg { height: 22px; width: auto; display: block; }
+
+/* ----- Sidebar ----- */
+aside#sidebar {
+  grid-area: side;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  min-height: 0;
+}
+.side-section { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.side-section.grow { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-bottom: 8px; }
+.side-h {
+  font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--text-3); margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between;
+}
+
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stat {
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;
+  padding: 9px 11px;
+}
+.stat .v { font-family: var(--mono); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat .l { font-size: 10px; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; margin-top: 1px; }
+.stat.svc .v { color: var(--svc); }
+.stat.role .v { color: var(--role); }
+.stat.dep .v { color: var(--dep); }
+.stat.perm .v { color: var(--text); }
+
+.btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn {
+  height: 32px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--bg-input); color: var(--text-2);
+  font-size: 12px; font-weight: 500; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.btn:hover { background: var(--bg-hover); color: var(--text); border-color: var(--border-strong); }
+.btn svg { width: 14px; height: 14px; }
+
+/* filter tabs */
+.tabs { display: flex; gap: 4px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; padding: 3px; margin-bottom: 10px; }
+.tab {
+  flex: 1; height: 28px; border: none; border-radius: 6px; background: none;
+  color: var(--text-3); font-size: 12px; font-weight: 600; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.tab:hover { color: var(--text-2); }
+.tab.active { background: rgba(56,189,248,.14); color: var(--svc); }
+
+.filter-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.filter-tools .mini {
+  font-size: 11px; color: var(--text-3); background: none; border: none; cursor: pointer; padding: 2px 4px;
+}
+.filter-tools .mini:hover { color: var(--svc); text-decoration: underline; }
+.filter-tools .count { margin-left: auto; font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+.filter-list {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+}
+
+/* grouped service → agents */
+.fgroup { margin-bottom: 6px; }
+.fgroup:last-child { margin-bottom: 0; }
+.fgroup-head {
+  position: sticky; top: -4px; z-index: 1;
+  background: linear-gradient(var(--bg-input), var(--bg-input) 78%, transparent);
+  padding-top: 2px;
+}
+.fgroup-body { display: flex; flex-direction: column; }
+/* connector rail down the left of an agent group */
+.fgroup .fgroup-body {
+  margin-left: 13px; padding-left: 9px; border-left: 1px solid var(--border);
+}
+.fgroup-body.flat { margin-left: 0; padding-left: 0; border-left: none; }
+
+.fitem {
+  display: flex; align-items: center; gap: 8px; padding: 4px 7px; border-radius: 6px;
+  cursor: pointer; min-width: 0;
+}
+.fitem:hover { background: var(--bg-hover); }
+.fitem input {
+  cursor: pointer; width: 14px; height: 14px; flex: none;
+  accent-color: var(--svc); margin: 0;
+}
+.fitem.role input, .fitem.dep input { accent-color: var(--role); }
+.fitem.dep input { accent-color: var(--dep); }
+.fitem label {
+  cursor: pointer; flex: 1; min-width: 0; font-size: 12px; color: var(--text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none;
+}
+.fitem.head label { font-weight: 650; color: var(--text); font-size: 12.5px; }
+.fitem.child label { color: var(--text-2); }
+.fitem.dep label { color: var(--text-2); }
+.fitem .pe-flag { color: var(--crit); flex: none; line-height: 0; }
+.fitem .pe-flag svg { width: 12px; height: 12px; display: block; }
+.empty-note { padding: 14px 8px; text-align: center; color: var(--text-3); font-size: 12px; }
+
+/* ----- Main canvas ----- */
+main#main { grid-area: main; position: relative; background:
+  radial-gradient(circle at 30% 20%, rgba(56,189,248,.04), transparent 45%),
+  radial-gradient(circle at 80% 90%, rgba(129,140,248,.05), transparent 45%),
+  var(--bg);
+  overflow: hidden;
+}
+svg#viz { width: 100%; height: 100%; display: block; cursor: grab; }
+svg#viz:active { cursor: grabbing; }
+
+.legend {
+  position: absolute; top: 14px; left: 14px; z-index: 10;
+  background: rgba(13,19,32,.85); backdrop-filter: blur(10px);
+  border: 1px solid var(--border); border-radius: var(--r); padding: 11px 13px;
+  box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 7px;
+}
+.legend .row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-2); }
+.legend .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.legend .dot.svc { background: var(--svc); } .legend .dot.role { background: var(--role); } .legend .dot.dep { background: var(--dep); }
+.legend .ln { width: 16px; height: 0; border-top: 2px solid #475569; flex: none; }
+.legend .ln.extra { border-top-style: dashed; }
+.legend .glyph { color: var(--crit); display: inline-flex; }
+.legend .glyph svg { width: 12px; height: 12px; }
+.legend hr { border: none; border-top: 1px solid var(--border); margin: 1px 0; }
+
+.canvas-ctrls {
+  position: absolute; bottom: 18px; left: 14px; z-index: 10;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.canvas-ctrls button {
+  width: 34px; height: 34px; border-radius: 8px;
+  background: rgba(15,22,38,.92); border: 1px solid var(--border); color: var(--text-2);
+  cursor: pointer; font-size: 17px; display: grid; place-items: center;
+  box-shadow: var(--shadow); transition: background .15s, color .15s, border-color .15s;
+}
+.canvas-ctrls button:hover { background: var(--bg-hover); color: var(--text); border-color: var(--border-strong); }
+.canvas-ctrls button svg { width: 16px; height: 16px; }
+.canvas-ctrls .sep { height: 1px; background: var(--border); margin: 1px 2px; }
+
+.hint {
+  position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 10;
+  font-size: 11.5px; color: var(--text-3); background: rgba(13,19,32,.8);
+  border: 1px solid var(--border); border-radius: 20px; padding: 5px 14px; backdrop-filter: blur(8px);
+  pointer-events: none; transition: opacity .4s; white-space: nowrap;
+}
+.hint kbd {
+  font-family: var(--mono); font-size: 10px; background: rgba(255,255,255,.08);
+  border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; color: var(--text-2);
+}
+
+.canvas-empty {
+  position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; color: var(--text-3); text-align: center; pointer-events: none; padding: 40px;
+}
+.canvas-empty.show { display: flex; }
+.canvas-empty svg { width: 40px; height: 40px; opacity: .5; }
+.canvas-empty h3 { font-size: 15px; color: var(--text-2); font-weight: 600; }
+.canvas-empty p { font-size: 12.5px; max-width: 320px; }
+
+/* ----- Inspector ----- */
+aside#inspector {
+  position: absolute; top: 0; right: 0; height: 100%; width: 400px; z-index: 30;
+  background: var(--bg-panel); border-left: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  box-shadow: -12px 0 30px rgba(0,0,0,.35);
+  transform: translateX(100%); transition: transform .28s cubic-bezier(.4,0,.2,1);
+}
+aside#inspector.open { transform: translateX(0); }
+
+.insp-head { padding: 18px 18px 14px; border-bottom: 1px solid var(--border); position: relative; }
+.insp-close {
+  position: absolute; top: 14px; right: 14px; background: none; border: none; color: var(--text-3);
+  cursor: pointer; width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center;
+  transition: background .15s, color .15s;
+}
+.insp-close:hover { background: var(--bg-hover); color: var(--text); }
+.insp-close svg { width: 16px; height: 16px; }
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 5px; margin-bottom: 9px;
+}
+.badge .dot { width: 6px; height: 6px; border-radius: 50%; }
+.badge.service { background: rgba(56,189,248,.14); color: var(--svc); }
+.badge.service .dot { background: var(--svc); }
+.badge.role { background: rgba(74,222,128,.14); color: var(--role); }
+.badge.role .dot { background: var(--role); }
+.badge.dependency { background: rgba(251,146,60,.14); color: var(--dep); }
+.badge.dependency .dot { background: var(--dep); }
+.insp-head h2 { font-size: 16px; font-weight: 650; word-break: break-word; line-height: 1.3; }
+.insp-head .sub { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); margin-top: 5px; word-break: break-all; }
+
+.insp-body { flex: 1; overflow-y: auto; padding: 16px 18px 24px; }
+.sec { margin-bottom: 22px; }
+.sec > h3 {
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-3); margin-bottom: 9px; display: flex; align-items: center; gap: 6px;
+}
+.sec > h3 .n { color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* risk callout */
+.risk-box {
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--r);
+  padding: 12px 13px; margin-bottom: 22px;
+}
+.risk-box.elevated { border-color: rgba(248,113,113,.35); background: rgba(248,113,113,.05); }
+.risk-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.risk-row .ico { color: var(--crit); display: inline-flex; }
+.risk-row .ico svg { width: 16px; height: 16px; }
+.risk-row .ico.ok { color: var(--role); }
+.risk-row b { color: var(--text); }
+.pe-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
+.pe-tag {
+  font-size: 11px; padding: 3px 9px; border-radius: 20px; cursor: default;
+  background: rgba(248,113,113,.12); color: #fca5a5; border: 1px solid rgba(248,113,113,.25);
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.pe-tag .c { font-family: var(--mono); font-weight: 600; opacity: .85; }
+
+/* connection chips */
+.conn-group + .conn-group { margin-top: 12px; }
+.conn-label { font-size: 11px; color: var(--text-3); margin-bottom: 6px; font-weight: 600; }
+.chip {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  background: var(--bg-input); border: 1px solid var(--border); border-left-width: 3px;
+  border-radius: 7px; color: var(--text-2); cursor: pointer; font-size: 12.5px;
+  padding: 7px 10px; margin-bottom: 5px; transition: background .12s, color .12s, border-color .12s;
+  word-break: break-word;
+}
+.chip:hover { background: var(--bg-hover); color: var(--text); }
+.chip.svc { border-left-color: var(--svc); }
+.chip.role { border-left-color: var(--role); }
+.chip.dep { border-left-color: var(--dep); }
+.chip .pe-flag { margin-left: auto; color: var(--crit); flex: none; display: inline-flex; }
+.chip .pe-flag svg { width: 13px; height: 13px; }
+.muted { font-size: 12px; color: var(--text-3); font-style: italic; }
+
+/* permissions */
+.perm-search {
+  position: relative; margin-bottom: 10px;
+}
+.perm-search input {
+  width: 100%; height: 30px; background: var(--bg-input); border: 1px solid var(--border);
+  border-radius: 7px; color: var(--text); font-size: 12px; padding: 0 10px; outline: none;
+}
+.perm-search input:focus { border-color: var(--svc); }
+.perm-filter-tabs { display: flex; gap: 5px; margin-bottom: 10px; flex-wrap: wrap; }
+.pft {
+  font-size: 11px; padding: 3px 9px; border-radius: 20px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-input); color: var(--text-3);
+  transition: background .12s, color .12s, border-color .12s;
+}
+.pft:hover { color: var(--text-2); }
+.pft.active { background: rgba(129,140,248,.16); color: #c7d2fe; border-color: rgba(129,140,248,.4); }
+.pft.active.crit { background: rgba(248,113,113,.14); color: #fca5a5; border-color: rgba(248,113,113,.4); }
+
+.perm-group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 7px; overflow: hidden; }
+.perm-group > h4 {
+  background: var(--bg-input); padding: 6px 10px; font-size: 11.5px; font-weight: 600; color: var(--text-2);
+  display: flex; align-items: center; gap: 7px; cursor: pointer; user-select: none;
+}
+.perm-group > h4 .caret { transition: transform .15s; color: var(--text-3); display: inline-flex; }
+.perm-group.collapsed > h4 .caret { transform: rotate(-90deg); }
+.perm-group > h4 .gname { flex: 1; font-family: var(--mono); }
+.perm-group > h4 .gcount { font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.perm-group.collapsed ul { display: none; }
+.perm-group ul { list-style: none; padding: 4px 0; }
+.perm-group li {
+  font-family: var(--mono); font-size: 11px; color: var(--text-2);
+  padding: 3px 10px 3px 22px; word-break: break-all; position: relative; display: flex; align-items: baseline; gap: 6px;
+}
+.perm-group li .pe {
+  position: absolute; left: 8px; top: 6px; width: 6px; height: 6px; border-radius: 50%;
+}
+.perm-group li.crit .pe { background: var(--crit); box-shadow: 0 0 5px var(--crit); }
+.perm-group li.high .pe { background: var(--high); }
+.perm-group li .verb { color: var(--text); }
+.perm-group li.crit .verb { color: #fca5a5; font-weight: 600; }
+.hl { background: rgba(56,189,248,.28); color: #bae6fd; border-radius: 3px; padding: 0 1px; }
+
+/* toast */
+#toast {
+  position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(20px);
+  z-index: 100; background: var(--bg-elev); border: 1px solid var(--border-strong);
+  border-radius: 9px; padding: 10px 16px; font-size: 12.5px; color: var(--text);
+  box-shadow: var(--shadow); opacity: 0; pointer-events: none;
+  transition: opacity .25s, transform .25s; display: flex; align-items: center; gap: 9px; max-width: 70vw;
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#toast.error { border-color: rgba(248,113,113,.5); }
+#toast .ic { display: inline-flex; flex: none; }
+#toast .ic svg { width: 16px; height: 16px; }
+#toast.info .ic { color: var(--svc); }
+#toast.error .ic { color: var(--crit); }
+
+/* D3 nodes & links */
+.node circle.core { stroke: var(--bg); stroke-width: 2.5px; transition: r .15s, stroke-width .15s; }
+.node circle.ring { fill: none; stroke-width: 1.5px; opacity: 0; transition: opacity .15s; }
+.node.expandable .ring { opacity: .55; }
+.node.expandable.collapsed .ring { stroke-dasharray: 2.5 2; }
+.node text {
+  font-size: 12px; font-weight: 500; fill: var(--text-2); font-family: var(--sans);
+  pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round;
+  transition: fill .15s, font-weight .15s;
+}
+.node .pe-mark { font-family: var(--sans); }
+.node:hover { cursor: pointer; }
+.node:hover circle.core { r: 9px; stroke-width: 3px; }
+.node:hover text { fill: var(--text); font-weight: 600; }
+.node.sel circle.core { stroke: #fff; r: 9px; filter: drop-shadow(0 0 7px currentColor); }
+.node.sel text { fill: #fff; font-weight: 700; }
+.node.match circle.core { stroke: var(--svc); }
+.node.dim { opacity: .12; }
+.node.dim text { display: none; }
+
+path.link { fill: none; stroke: #233047; stroke-width: 1.4px; transition: stroke .15s, stroke-opacity .15s, stroke-width .15s; }
+path.link.extra { stroke-dasharray: 3 3; stroke: #2a3344; }
+path.link.active { stroke: var(--accent); stroke-width: 2.2px; stroke-dasharray: none; }
+path.link.dim { stroke-opacity: .06; }
+
+/* collapsible inspector sections */
+.sec.collapsible > h3 { cursor: pointer; user-select: none; }
+.sec.collapsible > h3 .sec-caret { margin-left: auto; color: var(--text-3); display: inline-flex; transition: transform .15s; }
+.sec.collapsible > h3 .sec-caret svg { width: 14px; height: 14px; }
+.sec.collapsible > h3:hover .sec-caret { color: var(--text-2); }
+.sec.collapsible.collapsed > h3 .sec-caret { transform: rotate(-90deg); }
+.sec.collapsible.collapsed > :not(h3) { display: none; }
+
+/* confirm modal */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 200; display: none;
+  align-items: center; justify-content: center; padding: 24px;
+  background: rgba(4,7,13,.6); backdrop-filter: blur(3px);
+}
+.modal-backdrop.show { display: flex; }
+.modal {
+  width: min(420px, 92vw); background: var(--bg-elev);
+  border: 1px solid var(--border-strong); border-radius: var(--r);
+  box-shadow: var(--shadow); padding: 20px 22px;
+}
+.modal h3 { font-size: 15px; font-weight: 650; margin-bottom: 9px; display: flex; align-items: center; gap: 9px; }
+.modal h3 .ico { color: var(--high); display: inline-flex; flex: none; }
+.modal h3 .ico svg { width: 18px; height: 18px; }
+.modal p { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+.modal p b { color: var(--text); font-variant-numeric: tabular-nums; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 18px; }
+.modal-actions .btn { height: 34px; padding: 0 14px; }
+.modal-actions .btn.primary { background: rgba(56,189,248,.14); color: var(--svc); border-color: rgba(56,189,248,.4); }
+.modal-actions .btn.primary:hover { background: rgba(56,189,248,.22); color: var(--svc); }
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<div id="app">
+  <!-- TOP BAR -->
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/>
+          <path d="M5 8.2v2.3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.2M12 12.5v3.3"/>
+        </svg>
+      </span>
+      <span class="title">Agent<b>Map</b></span>
+    </div>
+
+    <div class="topbar-spacer"></div>
+
+    <div class="global-search" id="gsWrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="search" type="search" placeholder="Search services, agents, dependencies, permissions…" autocomplete="off" spellcheck="false" />
+      <span class="gs-meta" id="searchMeta"></span>
+      <button class="gs-clear" id="searchClear" title="Clear (Esc)">×</button>
+    </div>
+
+    <button class="icon-btn" id="btnUpload" title="Load your own permissions CSV">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+      Load CSV
+    </button>
+    <button class="icon-btn" id="btnExport" title="Export current dataset as JSON">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+    </button>
+    <button class="icon-btn" id="btnHelp" title="About & shortcuts">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 2.5"/><path d="M12 17h.01"/></svg>
+    </button>
+    <a class="tenable-logo" href="https://www.tenable.com" target="_blank" rel="noopener" title="Tenable" aria-label="Tenable">
+      <svg xmlns="http://www.w3.org/2000/svg" width="158" height="42" viewBox="0 0 158 42" fill="none">
+        <path d="M57.4299 23.7202C57.4299 18.3222 60.9545 14.7578 66.2067 14.7578C71.4589 14.7578 74.8147 18.0165 74.8147 23.2108C74.8147 23.6519 74.8147 24.1277 74.7812 24.637H61.9367V24.8408C61.9367 27.523 63.7325 29.2201 66.3419 29.2201C68.4427 29.2201 69.9346 28.2697 70.3749 26.5726H74.6449C74.0682 29.8997 71.0521 32.5819 66.5453 32.5819C60.8863 32.5819 57.4287 29.0511 57.4287 23.7214L57.4299 23.7202ZM70.4766 21.6827C70.1715 19.3397 68.6126 18.0501 66.2749 18.0501C64.1058 18.0501 62.3435 19.408 62.0049 21.6827H70.4778H70.4766Z" fill="white"></path>
+        <path d="M76.8047 14.9604H80.5662L80.9729 17.2016C82.0569 15.8437 83.684 14.7578 86.4297 14.7578C90.2259 14.7578 93.4107 16.7953 93.4107 22.7015V32.377H89.1072V23.0406C89.1072 19.9509 87.8199 18.3557 85.3111 18.3557C82.5665 18.3557 81.1093 20.0875 81.1093 23.2108V32.377H76.8059V14.9604H76.8047Z" fill="white"></path>
+        <path d="M140.589 23.7202C140.589 18.3222 144.114 14.7578 149.366 14.7578C154.618 14.7578 157.974 18.0165 157.974 23.2108C157.974 23.6519 157.974 24.1277 157.94 24.637H145.096V24.8408C145.096 27.523 146.892 29.2201 149.501 29.2201C151.602 29.2201 153.094 28.2697 153.534 26.5726H157.804C157.227 29.8997 154.211 32.5819 149.704 32.5819C144.045 32.5819 140.588 29.0511 140.588 23.7214L140.589 23.7202ZM153.637 21.6827C153.332 19.3397 151.773 18.0501 149.435 18.0501C147.266 18.0501 145.504 19.408 145.165 21.6827H153.638H153.637Z" fill="white"></path>
+        <path d="M95.2387 27.4883C95.2387 23.8221 97.9163 21.7846 102.965 21.7846H106.828V20.8342C106.828 19.0353 105.608 18.0165 103.372 18.0165C101.373 18.0165 100.084 18.8986 99.8472 20.2913H95.679C96.0176 16.9307 99.0684 14.7578 103.575 14.7578C108.32 14.7578 111.098 16.9643 111.098 21.1063V27.5902C111.098 28.507 111.437 28.7108 112.182 28.7108H112.826V32.377H110.588C108.284 32.377 107.402 31.2911 107.402 29.7295V29.6276C106.25 31.393 104.455 32.5807 101.709 32.5807C97.9127 32.5807 95.2363 30.747 95.2363 27.4883H95.2387ZM106.829 25.2135V24.7377H102.865C100.729 24.7377 99.5769 25.5527 99.5769 27.1479C99.5769 28.5394 100.661 29.3891 102.423 29.3891C105.168 29.3891 106.828 27.7256 106.828 25.2135H106.829Z" fill="white"></path>
+        <path d="M48.2655 27.4869V18.66H45.3164V14.959H48.2655V10.0703H52.5702V14.959H56.8066V18.66H52.5702V26.8769C52.5702 28.1665 53.0451 28.6758 54.366 28.6758H56.8066V32.3768H53.1121C49.7909 32.3768 48.2655 30.7816 48.2655 27.4881V27.4869Z" fill="white"></path>
+        <path d="M118.821 29.8971L118.381 32.3756H114.619V8.60938H118.924V17.3345C120.042 15.8747 121.771 14.7541 124.347 14.7541C129.024 14.7541 132.448 18.0811 132.448 23.6494C132.448 29.2176 129.025 32.5782 124.314 32.5782C121.704 32.5782 119.907 31.4576 118.823 29.8959L118.821 29.8971ZM128.074 23.6841C128.074 20.4589 126.243 18.3196 123.464 18.3196C120.685 18.3196 118.854 20.4589 118.854 23.6506C118.854 26.8422 120.685 29.015 123.464 29.015C126.243 29.015 128.074 26.8757 128.074 23.6841Z" fill="white"></path>
+        <path d="M134.308 8.60938H138.612V32.3756H134.308V8.60938Z" fill="white"></path>
+        <path d="M20.9366 7.33992L32.7235 14.157V27.7911L20.9366 34.6082L9.14975 27.7911V14.157L20.9366 7.33992ZM20.9366 5.57812L20.1757 6.01797L8.38884 12.835L7.62793 13.2749V28.6708L8.38884 29.1107L20.1757 35.9277L20.9366 36.3676L21.6976 35.9277L33.4845 29.1107L34.2454 28.6708V13.2761L33.4845 12.8362L21.6976 6.01917L20.9366 5.57932V5.57812Z" fill="white"></path>
+        <path d="M29.3657 6.34955L37.7943 20.9736L29.3657 35.5977H12.5096L4.08102 20.9736L12.5096 6.34955H29.3657ZM30.2558 4.80469H11.6183L11.1733 5.57652L2.74584 20.2006L2.30078 20.9725L2.74584 21.7443L11.1745 36.3684L11.6195 37.1402H30.257L30.702 36.3684L39.1307 21.7443L39.5757 20.9725L39.1307 20.2006L30.702 5.57652L30.257 4.80469H30.2558Z" fill="white"></path>
+        <path d="M15.7877 1.72344L35.0042 6.88179L40.1535 26.1321L26.0862 40.2241L6.86971 35.0657L1.72042 15.8154L15.7877 1.72344ZM15.327 0L14.6977 0.630411L0.629305 14.7236L0 15.354L0.230905 16.2157L5.3802 35.466L5.6111 36.3277L6.47131 36.559L25.6878 41.7174L26.548 41.9487L27.1773 41.3183L41.2446 27.2263L41.8739 26.5959L41.643 25.7342L36.4937 6.48388L36.2628 5.62216L35.4026 5.39085L16.1872 0.23131L15.327 0Z" fill="white"></path>
+      </svg>
+    </a>
+    <input type="file" id="csvInput" accept=".csv,text/csv" style="display:none" />
+  </header>
+
+  <!-- SIDEBAR -->
+  <aside id="sidebar">
+    <div class="side-section">
+      <div class="side-h">Dataset</div>
+      <div class="stats">
+        <div class="stat svc"><div class="v" id="stSvc">–</div><div class="l">Services</div></div>
+        <div class="stat role"><div class="v" id="stRole">–</div><div class="l">Agents</div></div>
+        <div class="stat dep"><div class="v" id="stDep">–</div><div class="l">Dependencies</div></div>
+        <div class="stat perm"><div class="v" id="stPerm">–</div><div class="l">Permissions</div></div>
+      </div>
+    </div>
+
+    <div class="side-section">
+      <div class="side-h">View</div>
+      <div class="btn-row">
+        <button class="btn" id="btnExpand">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/><path d="M7 4l5 5 5-5"/></svg>
+          Expand all
+        </button>
+        <button class="btn" id="btnCollapse">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/><path d="M7 20l5-5 5 5"/></svg>
+          Collapse
+        </button>
+      </div>
+    </div>
+
+    <div class="side-section grow">
+      <div class="side-h">Filter</div>
+      <div class="tabs">
+        <button class="tab active" id="tabSvc" data-tab="services">By service</button>
+        <button class="tab" id="tabDep" data-tab="dependencies">By dependency</button>
+      </div>
+      <div class="perm-search" id="filterSearchWrap" style="margin-bottom:8px">
+        <input id="filterSearch" type="text" placeholder="Find in list…" autocomplete="off" spellcheck="false"/>
+        <button class="filter-clear" id="filterClear" title="Clear">×</button>
+      </div>
+      <div class="filter-tools">
+        <button class="mini" id="fAll">Select all</button>
+        <button class="mini" id="fNone">Clear</button>
+        <span class="count" id="fCount"></span>
+      </div>
+      <div class="filter-list" id="filterList"></div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main id="main">
+    <svg id="viz"></svg>
+
+    <div class="legend">
+      <div class="row"><span class="dot svc"></span> Service</div>
+      <div class="row"><span class="dot role"></span> Service agent (role)</div>
+      <div class="row"><span class="dot dep"></span> Dependency reached</div>
+      <hr/>
+      <div class="row"><span class="ln"></span> Primary edge</div>
+      <div class="row"><span class="ln extra"></span> Secondary edge</div>
+      <div class="row"><span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg></span> Holds escalation-relevant perms</div>
+    </div>
+
+    <div class="canvas-ctrls">
+      <button id="zIn" title="Zoom in (+)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button id="zOut" title="Zoom out (-)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+      <div class="sep"></div>
+      <button id="zFit" title="Fit to screen (0)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+    </div>
+
+    <div class="hint" id="hint">Click a node to expand · click again to inspect · drag to pan · scroll to zoom</div>
+
+    <div class="canvas-empty" id="canvasEmpty">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <h3>Nothing to show</h3>
+      <p id="canvasEmptyMsg">No nodes match the current search and filters.</p>
+    </div>
+
+    <!-- INSPECTOR (lives inside main so it sits below the top bar) -->
+    <aside id="inspector">
+      <div class="insp-head">
+        <button class="insp-close" id="inspClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        <span class="badge" id="inspBadge"><span class="dot"></span><span class="t"></span></span>
+        <h2 id="inspName">—</h2>
+        <div class="sub" id="inspId">—</div>
+      </div>
+      <div class="insp-body" id="inspBody"></div>
+    </aside>
+  </main>
+</div>
+
+<div id="toast"><span class="ic"></span><span class="msg"></span></div>
+
+<!-- confirm modal (used for large expand-all) -->
+<div class="modal-backdrop" id="confirmBackdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <h3 id="confirmTitle"><span class="ic"></span><span class="t"></span></h3>
+    <p class="m"></p>
+    <div class="modal-actions">
+      <button class="btn" id="confirmCancel">Cancel</button>
+      <button class="btn primary" id="confirmOk">Expand all</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== EMBEDDED DATA (inlined by build.py) ===== -->
+<script type="application/json" id="data-bundle">__DATA_BUNDLE__</script>
+
+<!-- ===== D3 v7 (inlined by build.py) ===== -->
+<script>/*__D3_SOURCE__*/</script>
+
+<!-- ===== APP ===== -->
+<script>
+(() => {
+"use strict";
+
+/* ---------------------------------------------------------------- utils */
+const $ = (id) => document.getElementById(id);
+function debounce(fn, ms) {
+  let t;
+  return function (...a) { clearTimeout(t); t = setTimeout(() => fn.apply(this, a), ms); };
+}
+const ICON = {
+  warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+  caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+};
+const isSvc  = (id) => id && id.startsWith("svc:");
+const isRole = (id) => id && id.startsWith("role:");
+const isDep  = (id) => id && id.startsWith("dep:");
+const ROOT = "root:Root";
+
+let toastTimer;
+function toast(msg, kind = "info") {
+  const el = $("toast");
+  el.className = kind;
+  el.querySelector(".ic").innerHTML = kind === "error" ? ICON.warn : ICON.check;
+  el.querySelector(".msg").textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function escapeReg(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+/* lightweight confirm modal — resolves true on confirm, false on cancel/dismiss */
+let _confirmResolve = null;
+function confirmModal({ title, message, okLabel = "Confirm" }) {
+  const bd = $("confirmBackdrop");
+  bd.querySelector("h3 .ic").innerHTML = ICON.warn;
+  bd.querySelector("h3 .t").textContent = title;
+  bd.querySelector("p.m").innerHTML = message;
+  $("confirmOk").textContent = okLabel;
+  bd.classList.add("show");
+  $("confirmOk").focus();
+  return new Promise(res => { _confirmResolve = res; });
+}
+function closeConfirm(result) {
+  $("confirmBackdrop").classList.remove("show");
+  if (_confirmResolve) { _confirmResolve(result); _confirmResolve = null; }
+}
+
+/* ----------------------------------------- privilege-escalation lexicon */
+// Permissions that are most useful to an attacker who controls a principal.
+// Transparent, editable heuristics — not a verdict, a spotlight.
+const PE_RULES = [
+  { key: "impersonate", label: "Impersonation / token minting",
+    test: p => /serviceAccounts\.(actAs|getAccessToken|getOpenIdToken|implicitDelegation|signBlob|signJwt)$/.test(p) },
+  { key: "iam-policy", label: "IAM policy modification",
+    test: p => /\.setIamPolicy$/.test(p) },
+  { key: "sa-keys", label: "Service-account key creation",
+    test: p => /serviceAccount(Keys)?\.create$/.test(p) || /serviceAccounts\.create$/.test(p) },
+  { key: "role-edit", label: "Custom role create / update",
+    test: p => /^iam\.roles\.(create|update)$/.test(p) },
+  { key: "secret-access", label: "Secret access",
+    test: p => /^secretmanager\.versions\.access$/.test(p) },
+  { key: "deploy-exec", label: "Deploy / run code with an identity",
+    test: p => /^(cloudfunctions\.functions|run\.services|compute\.instances|dataflow\.jobs|composer\.environments|cloudbuild\.builds|appengine\.versions|container\.clusters|deploymentmanager\.deployments)\.create$/.test(p)
+            || /^compute\.instances\.setMetadata$/.test(p) },
+];
+const PE_LABELS = Object.fromEntries(PE_RULES.map(r => [r.key, r.label]));
+
+function peKeysFor(perm) {
+  const out = [];
+  for (const r of PE_RULES) if (r.test(perm)) out.push(r.key);
+  return out;
+}
+// permission tier for visual grouping: crit (privesc), high (write/admin), read
+function permTier(perm) {
+  if (peKeysFor(perm).length) return "crit";
+  const verb = perm.split(".").pop();
+  if (/^(get|list|use|useReadOnly|getStatus|listEffectiveTags|listTagBindings|listMembers|listExpandedMembers|export|getData|read|getScale|check|validate|test|getIamPolicy)$/.test(verb)) return "read";
+  return "high";
+}
+function permService(perm) { return perm.split(".")[0]; }
+
+/* ------------------------------------------------------------- the data */
+let DATA = null;             // {tree, extra, perms, report}
+let DEFAULT = null;          // pristine copy for "restore"
+const node = new Map();      // id -> {id,name} spine node
+const parent = new Map();    // id -> parentId
+const extraParents = new Map();   // depId -> Set(roleId)
+const extraChildren = new Map();  // roleId -> Set(depId)
+const peCache = new Map();   // id -> {total, byKey:{}}  (privesc summary)
+
+function peSummary(id) {
+  if (peCache.has(id)) return peCache.get(id);
+  const perms = (DATA.perms[id] || []);
+  const byKey = {};
+  let total = 0;
+  for (const p of perms) {
+    const keys = peKeysFor(p);
+    if (keys.length) total++;
+    for (const k of keys) byKey[k] = (byKey[k] || 0) + 1;
+  }
+  const s = { total, byKey };
+  peCache.set(id, s);
+  return s;
+}
+
+/* ---------------------------------------------------- viewer state */
+const expanded = new Set([ROOT]);
+const filterState = new Map();   // id -> bool
+let filterIds = [];
+let activeTab = "services";
+let depAncestors = new Set();
+
+let query = "";
+let matchIds = new Set();
+let forceExpand = new Set();
+let selectedId = null;
+let searchIndex = [];   // [{id, hay}] — lowercase name+id+perms, prebuilt per dataset
+
+const permUI = { search: "", tier: "all", collapsed: new Set() };
+
+/* ============================================ load / index a dataset */
+function indexData(bundle) {
+  DATA = JSON.parse(JSON.stringify(bundle));
+  node.clear(); parent.clear(); extraParents.clear(); extraChildren.clear(); peCache.clear();
+  expanded.clear(); expanded.add(ROOT);
+  filterState.clear(); filterIds = [];
+
+  (function walk(n, p) {
+    node.set(n.id, { id: n.id, name: n.name });
+    if (p) parent.set(n.id, p);
+    (n.children || []).forEach(c => walk(c, n.id));
+  })(DATA.tree, null);
+
+  DATA.extra.forEach(e => {
+    if (!extraParents.has(e.target)) extraParents.set(e.target, new Set());
+    extraParents.get(e.target).add(e.source);
+    if (!extraChildren.has(e.source)) extraChildren.set(e.source, new Set());
+    extraChildren.get(e.source).add(e.target);
+  });
+
+  // Prebuild one lowercase haystack per node so search is a flat scan, not a
+  // re-tokenization of 4k+ permission strings on every keystroke.
+  searchIndex = [];
+  for (const [id, n] of node.entries()) {
+    if (id === ROOT) continue;
+    const perms = DATA.perms[id];
+    const hay = (n.name + " " + id + (perms ? " " + perms.join(" ") : "")).toLowerCase();
+    searchIndex.push({ id, hay });
+  }
+
+  // default: only root expanded → clean column of services as the first view.
+  (DATA.tree.children || []).forEach(svc => {
+    filterState.set(svc.id, true); filterIds.push(svc.id);
+    (svc.children || []).forEach(role => {
+      filterState.set(role.id, true); filterIds.push(role.id);
+      (role.children || []).forEach(dep => {
+        if (!filterState.has(dep.id)) { filterState.set(dep.id, true); filterIds.push(dep.id); }
+      });
+    });
+  });
+  DATA.extra.forEach(e => { if (!filterState.has(e.target)) { filterState.set(e.target, true); filterIds.push(e.target); } });
+  filterIds.sort((a, b) => a.localeCompare(b));
+
+  selectedId = null; query = ""; $("search").value = ""; $("gsWrap").classList.remove("has-value");
+  filterQuery = ""; if ($("filterSearch")) $("filterSearch").value = "";
+  $("filterSearchWrap")?.classList.remove("has-value");
+  activeTab = "services";
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.tab === "services"));
+  permUI.search = ""; permUI.tier = "all"; permUI.collapsed.clear();
+  closeInspector();
+
+  const r = DATA.report || {};
+  $("stSvc").textContent  = (r.services ?? 0).toLocaleString();
+  $("stRole").textContent = (r.roles ?? 0).toLocaleString();
+  $("stDep").textContent  = (r.unique_deps ?? 0).toLocaleString();
+  $("stPerm").textContent = (r.unique_perms ?? 0).toLocaleString();
+
+  renderFilters();
+  update._fit = false;
+  update();
+}
+
+/* ============================================ filter logic */
+function computeDepAncestors() {
+  depAncestors = new Set([ROOT]);
+  for (const id of filterIds) {
+    if (!isDep(id) || !filterState.get(id)) continue;
+    let cur = parent.get(id);
+    while (cur) { depAncestors.add(cur); cur = parent.get(cur); }
+    const eps = extraParents.get(id);
+    if (eps) eps.forEach(p => { let up = p; while (up) { depAncestors.add(up); up = parent.get(up); } });
+  }
+}
+function visibleByFilter(id) {
+  if (id === ROOT) return true;
+  if (activeTab === "services") {
+    if (isSvc(id) || isRole(id)) return filterState.has(id) ? filterState.get(id) : true;
+    return true;
+  }
+  // dependencies tab
+  if (isDep(id)) return filterState.has(id) ? filterState.get(id) : true;
+  if (isSvc(id) || isRole(id)) return depAncestors.has(id);
+  return true;
+}
+
+let filterQuery = "";
+function peFlag(id) {
+  const pe = peSummary(id).total;
+  return pe ? `<span class="pe-flag" title="${pe} escalation-relevant permission${pe === 1 ? "" : "s"}">${ICON.warn}</span>` : "";
+}
+function fRow(id, cls, name, kind) {
+  const checked = filterState.get(id) ? "checked" : "";
+  return `<div class="fitem ${cls} ${kind}">
+    <input type="checkbox" data-id="${escapeHtml(id)}" ${checked} aria-label="${escapeHtml(name)}"/>
+    <label title="${escapeHtml(name)}">${escapeHtml(name)}</label>${peFlag(id)}
+  </div>`;
+}
+
+function renderFilters() {
+  const list = $("filterList");
+  const term = filterQuery.toLowerCase();
+  const matches = (s) => !term || s.toLowerCase().includes(term);
+  let html = "", shown = 0, total = 0, on = 0;
+
+  if (activeTab === "services") {
+    for (const svc of DATA.tree.children) {
+      const roles = svc.children || [];
+      total += 1 + roles.length;
+      if (filterState.get(svc.id)) on++;
+      roles.forEach(r => { if (filterState.get(r.id)) on++; });
+
+      const svcHit = matches(svc.name);
+      const shownRoles = roles.filter(r => svcHit || matches(r.name));
+      if (!svcHit && shownRoles.length === 0) continue;
+      shown += 1 + shownRoles.length;
+
+      html += `<div class="fgroup">
+        <div class="fgroup-head">${fRow(svc.id, "svc", svc.name, "head")}</div>
+        <div class="fgroup-body">
+          ${shownRoles.map(r => fRow(r.id, "role", r.name, "child")).join("")}
+        </div>
+      </div>`;
+    }
+  } else {
+    // dependencies — flat alphabetical list
+    let rows = "";
+    for (const id of filterIds) {
+      if (!isDep(id)) continue;
+      total++;
+      if (filterState.get(id)) on++;
+      const nm = node.get(id)?.name || id;
+      if (!matches(nm)) continue;
+      shown++;
+      rows += fRow(id, "dep", nm, "flat");
+    }
+    html = `<div class="fgroup-body flat">${rows}</div>`;
+  }
+
+  list.innerHTML = shown ? html : `<div class="empty-note">No matching items.</div>`;
+  $("fCount").textContent = `${on.toLocaleString()} / ${total.toLocaleString()}`;
+}
+
+// One delegated listener handles every checkbox (set once at boot).
+function onFilterChange(e) {
+  const cb = e.target.closest("input[type=checkbox]");
+  if (!cb) return;
+  const id = cb.dataset.id, checked = cb.checked;
+  filterState.set(id, checked);
+  if (activeTab === "services") {
+    if (isRole(id) && checked) {
+      const p = parent.get(id);
+      if (p) { filterState.set(p, true); const pe = $("filterList").querySelector(`input[data-id="${CSS.escape(p)}"]`); if (pe) pe.checked = true; }
+    } else if (isSvc(id)) {
+      // Toggling a service cascades to all of its roles, both ways.
+      (DATA.tree.children.find(s => s.id === id)?.children || []).forEach(c => {
+        filterState.set(c.id, checked);
+        const ce = $("filterList").querySelector(`input[data-id="${CSS.escape(c.id)}"]`); if (ce) ce.checked = checked;
+      });
+    }
+  }
+  // recomputeCount() covers both tabs; refresh the counter regardless of which is active.
+  $("fCount").textContent = recomputeCount();
+  update();
+}
+function recomputeCount() {
+  let total = 0, on = 0;
+  if (activeTab === "services") {
+    for (const svc of DATA.tree.children) {
+      total += 1 + (svc.children?.length || 0);
+      if (filterState.get(svc.id)) on++;
+      (svc.children || []).forEach(r => { if (filterState.get(r.id)) on++; });
+    }
+  } else {
+    for (const id of filterIds) if (isDep(id)) { total++; if (filterState.get(id)) on++; }
+  }
+  return `${on.toLocaleString()} / ${total.toLocaleString()}`;
+}
+
+function bulkFilter(val) {
+  const term = filterQuery.toLowerCase();
+  for (const id of filterIds) {
+    if (activeTab === "services" && !(isSvc(id) || isRole(id))) continue;
+    if (activeTab === "dependencies" && !isDep(id)) continue;
+    const nm = ((node.get(id)?.name) || id).toLowerCase();
+    if (!term || nm.includes(term) || id.toLowerCase().includes(term)) filterState.set(id, val);
+  }
+  renderFilters(); update();
+}
+
+/* ============================================ inspector */
+function closeInspector() {
+  $("inspector").classList.remove("open");
+  selectedId = null;
+  clearHighlight();
+}
+function nodeKind(id) { return isSvc(id) ? "Service" : isRole(id) ? "Service agent" : isDep(id) ? "Dependency" : "Node"; }
+
+function showInspector(id) {
+  const n = node.get(id);
+  if (!n) return;
+  const kindShort = isSvc(id) ? "service" : isRole(id) ? "role" : "dependency";
+  const badge = $("inspBadge");
+  badge.className = `badge ${kindShort}`;
+  badge.querySelector(".t").textContent = nodeKind(id);
+  $("inspName").textContent = n.name;
+  $("inspId").textContent = id;
+
+  const body = $("inspBody");
+  body.innerHTML = riskHTML(id) + connectionsHTML(id) + permsShellHTML(id);
+  wirePermUI(id);
+  bindChips(body);
+  makeSectionsCollapsible(body);
+
+  $("inspector").classList.add("open");
+}
+
+function riskHTML(id) {
+  const s = peSummary(id);
+  if (!DATA.perms[id]) return "";
+  if (!s.total) {
+    return `<div class="risk-box"><div class="risk-row"><span class="ico ok">${ICON.check}</span>
+      <span>No escalation-relevant permissions detected.</span></div></div>`;
+  }
+  const tags = Object.entries(s.byKey).sort((a,b)=>b[1]-a[1]).map(([k,c]) =>
+    `<span class="pe-tag" title="${escapeHtml(PE_LABELS[k]||k)}">${escapeHtml(PE_LABELS[k]||k)} <span class="c">${c}</span></span>`
+  ).join("");
+  const subj = isDep(id) ? "permissions held against this service are escalation-relevant"
+                          : "of this agent's permissions are escalation-relevant";
+  return `<div class="risk-box elevated">
+    <div class="risk-row"><span class="ico">${ICON.warn}</span><span><b>${s.total}</b> ${subj}.</span></div>
+    <div class="pe-tags">${tags}</div>
+  </div>`;
+}
+
+function chip(id, cls, label, withFlag) {
+  const pe = withFlag ? peSummary(id).total : 0;
+  const flag = pe ? `<span class="pe-flag" title="${pe} escalation-relevant">${ICON.warn}</span>` : "";
+  return `<button class="chip ${cls}" data-goto="${escapeHtml(id)}"><span>${escapeHtml(label)}</span>${flag}</button>`;
+}
+function connectionsHTML(id) {
+  let out = "";
+  if (isSvc(id)) {
+    const svc = DATA.tree.children.find(s => s.id === id);
+    const roles = svc ? svc.children : [];
+    out += `<div class="sec"><h3>Service agents <span class="n">${roles.length}</span></h3>`;
+    out += roles.length ? roles.map(r => chip(r.id, "role", r.name, true)).join("") : `<div class="muted">No agents.</div>`;
+    out += `</div>`;
+  } else if (isRole(id)) {
+    const p = parent.get(id);
+    out += `<div class="sec"><h3>Belongs to</h3>${chip(p, "svc", node.get(p)?.name || p, false)}</div>`;
+    const deps = new Set();
+    const svc = DATA.tree.children.find(s => s.id === p);
+    const rn = svc && svc.children.find(r => r.id === id);
+    (rn ? rn.children : []).forEach(d => deps.add(d.id));
+    (extraChildren.get(id) || new Set()).forEach(d => deps.add(d));
+    const arr = [...deps].sort();
+    out += `<div class="sec"><h3>Can reach <span class="n">${arr.length}</span></h3>`;
+    out += arr.length ? arr.map(d => chip(d, "dep", node.get(d)?.name || d.split(":")[1], false)).join("") : `<div class="muted">No dependencies.</div>`;
+    out += `</div>`;
+  } else if (isDep(id)) {
+    const roles = new Set();
+    const sp = parent.get(id); if (sp) roles.add(sp);
+    (extraParents.get(id) || new Set()).forEach(r => roles.add(r));
+    const arr = [...roles].sort();
+    out += `<div class="sec"><h3>Reached by agents <span class="n">${arr.length}</span></h3>`;
+    out += arr.length ? arr.map(r => {
+      const svc = parent.get(r);
+      const label = (node.get(svc)?.name || "") + " › " + (node.get(r)?.name || r);
+      return chip(r, "role", label, true);
+    }).join("") : `<div class="muted">Not reached by any agent.</div>`;
+    out += `</div>`;
+  }
+  return out;
+}
+
+function permsShellHTML(id) {
+  const perms = DATA.perms[id] || [];
+  if (!perms.length) return "";
+  const tierCounts = { all: perms.length, crit: 0, high: 0, read: 0 };
+  perms.forEach(p => tierCounts[permTier(p)]++);
+  const subtitle = isDep(id) ? "Permissions held against this service" : "Permissions granted";
+  return `<div class="sec" id="permSec">
+    <h3>${subtitle} <span class="n">${perms.length}</span></h3>
+    <div class="perm-search"><input id="permSearch" type="text" placeholder="Filter permissions…" value="${escapeHtml(permUI.search)}"/></div>
+    <div class="perm-filter-tabs">
+      <span class="pft ${permUI.tier==='all'?'active':''}" data-tier="all">All ${tierCounts.all}</span>
+      ${tierCounts.crit ? `<span class="pft crit ${permUI.tier==='crit'?'active':''}" data-tier="crit">Escalation ${tierCounts.crit}</span>` : ""}
+      <span class="pft ${permUI.tier==='high'?'active':''}" data-tier="high">Write/admin ${tierCounts.high}</span>
+      <span class="pft ${permUI.tier==='read'?'active':''}" data-tier="read">Read ${tierCounts.read}</span>
+    </div>
+    <div id="permGroups"></div>
+  </div>`;
+}
+
+function renderPermGroups(id) {
+  const host = $("permGroups");
+  if (!host) return;
+  const perms = DATA.perms[id] || [];
+  const q = permUI.search.trim().toLowerCase();
+  const filtered = perms.filter(p => {
+    if (permUI.tier !== "all" && permTier(p) !== permUI.tier) return false;
+    return !q || p.toLowerCase().includes(q);
+  });
+  if (!filtered.length) { host.innerHTML = `<div class="muted">No matching permissions.</div>`; return; }
+
+  const groups = {};
+  filtered.forEach(p => { const g = permService(p); (groups[g] = groups[g] || []).push(p); });
+  const order = Object.keys(groups).sort((a, b) => {
+    const ca = groups[a].some(p => permTier(p) === "crit"), cb = groups[b].some(p => permTier(p) === "crit");
+    if (ca !== cb) return ca ? -1 : 1;
+    return a.localeCompare(b);
+  });
+
+  host.innerHTML = order.map(g => {
+    const items = groups[g].slice().sort();
+    const critN = items.filter(p => permTier(p) === "crit").length;
+    const collapsed = permUI.collapsed.has(g) ? "collapsed" : "";
+    const lis = items.map(p => {
+      const tier = permTier(p);
+      const verb = p.split(".").pop();
+      const head = p.slice(0, p.length - verb.length);
+      let text = q ? escapeHtml(p).replace(new RegExp(`(${escapeReg(escapeHtml(q))})`, "gi"), '<span class="hl">$1</span>')
+                   : `${escapeHtml(head)}<span class="verb">${escapeHtml(verb)}</span>`;
+      const title = tier === "crit" ? peKeysFor(p).map(k => PE_LABELS[k]).join(", ") : "";
+      return `<li class="${tier}" title="${escapeHtml(title)}"><span class="pe"></span><span>${text}</span></li>`;
+    }).join("");
+    return `<div class="perm-group ${collapsed}" data-g="${escapeHtml(g)}">
+      <h4><span class="caret">${ICON.caret}</span><span class="gname">${escapeHtml(g)}</span>
+        <span class="gcount">${critN ? `<span style="color:var(--crit)">${critN}!</span> · ` : ""}${items.length}</span></h4>
+      <ul>${lis}</ul></div>`;
+  }).join("");
+
+  host.querySelectorAll(".perm-group > h4").forEach(h => h.addEventListener("click", () => {
+    const g = h.parentElement.dataset.g;
+    if (permUI.collapsed.has(g)) permUI.collapsed.delete(g); else permUI.collapsed.add(g);
+    h.parentElement.classList.toggle("collapsed");
+  }));
+}
+
+function wirePermUI(id) {
+  const search = $("permSearch");
+  if (search) {
+    search.addEventListener("input", e => { permUI.search = e.target.value; renderPermGroups(id); });
+  }
+  document.querySelectorAll("#permSec .pft").forEach(t => t.addEventListener("click", () => {
+    permUI.tier = t.dataset.tier;
+    document.querySelectorAll("#permSec .pft").forEach(x => x.classList.toggle("active", x.dataset.tier === permUI.tier));
+    renderPermGroups(id);
+  }));
+  renderPermGroups(id);
+}
+
+function bindChips(scope) {
+  scope.querySelectorAll("[data-goto]").forEach(b => b.addEventListener("click", () => goTo(b.dataset.goto)));
+}
+
+// Make each inspector .sec header a toggle. The permissions section keeps its
+// own internal controls, so the whole block collapses as a unit too.
+function makeSectionsCollapsible(scope) {
+  scope.querySelectorAll(".sec").forEach(sec => {
+    const h = sec.querySelector("h3");
+    if (!h || h.querySelector(".sec-caret")) return;
+    sec.classList.add("collapsible");
+    const caret = document.createElement("span");
+    caret.className = "sec-caret";
+    caret.innerHTML = ICON.caret;
+    h.appendChild(caret);
+    h.addEventListener("click", e => {
+      // ignore clicks on interactive children inside the header (none today, future-proof)
+      if (e.target.closest("button, input, a")) return;
+      sec.classList.toggle("collapsed");
+    });
+  });
+}
+
+/* ============================================ navigation */
+function goTo(id) {
+  // ensure ancestors expanded
+  let cur = id, toExp = [];
+  while (cur && cur !== ROOT) { const p = parent.get(cur); if (p && p !== ROOT && !expanded.has(p)) toExp.push(p); cur = p; }
+  if (isRole(id) || isDep(id)) { const p = parent.get(id); if (p) expanded.add(p); }
+  if (isSvc(id) || isRole(id)) expanded.add(id);
+  toExp.forEach(p => expanded.add(p));
+  selectedId = id;
+  update();
+  highlight(id);
+  showInspector(id);
+  panTo(id);
+}
+
+/* ============================================ D3 rendering */
+const svg = d3.select("#viz");
+const gZoom = svg.append("g");
+const gLinks = gZoom.append("g");
+const gNodes = gZoom.append("g");
+
+const zoom = d3.zoom().scaleExtent([0.08, 2.5])
+  // Let shift+wheel through to our own pan handler instead of zooming.
+  .filter(e => !(e.type === "wheel" && e.shiftKey) && (!e.ctrlKey || e.type === "wheel") && !e.button)
+  .on("zoom", e => gZoom.attr("transform", e.transform));
+svg.call(zoom).on("dblclick.zoom", null);
+
+// Shift+scroll pans the graph vertically (browsers may report the delta on
+// deltaX when shift is held, so fall back to whichever axis carries it).
+svg.on("wheel.pan", function (e) {
+  if (!e.shiftKey) return;
+  e.preventDefault();
+  const dy = e.deltaY || e.deltaX;
+  if (!dy) return;
+  svg.call(zoom.translateBy, 0, -dy / d3.zoomTransform(this).k);
+}, { passive: false });
+
+const DX = 26, DY = 300, R = 6.5, LABELX = 12;
+const layout = d3.tree().nodeSize([DX, DY]);
+const linkGen = d3.linkHorizontal().x(d => d.y).y(d => d.x);
+
+let lastNodes = [];
+let lastShiftY = 0;
+
+function buildDisplay() {
+  const clones = new Map();
+  const getClone = id => { if (clones.has(id)) return clones.get(id); const s = node.get(id); if (!s) return null; const c = { id, name: s.name }; clones.set(id, c); return c; };
+
+  function rec(id) {
+    if (!visibleByFilter(id)) return null;
+    const c = getClone(id);
+    const src = node.get(id);
+    if (!src) return c;
+    const exp = expanded.has(id) || forceExpand.has(id);
+    if (exp) {
+      const realNode = id === ROOT ? DATA.tree : findSpine(id);
+      const kids = [];
+      (realNode?.children || []).forEach(ch => { const cn = rec(ch.id); if (cn) kids.push(cn); });
+      c.children = kids;
+    }
+    return c;
+  }
+  const root = rec(ROOT);
+  if (!root) return null;
+  const present = new Set(clones.keys());
+
+  // attach secondary (extra) deps under a visible, expanded parent
+  for (const [depId, parents] of extraParents.entries()) {
+    if (!visibleByFilter(depId) || present.has(depId)) continue;
+    let chosen = null;
+    const sp = parent.get(depId);
+    if (sp && present.has(sp) && (expanded.has(sp) || forceExpand.has(sp)) && visibleByFilter(sp)) chosen = sp;
+    else for (const p of parents) if (present.has(p) && (expanded.has(p) || forceExpand.has(p)) && visibleByFilter(p)) { chosen = p; break; }
+    if (!chosen) continue;
+    const pc = clones.get(chosen); const leaf = getClone(depId);
+    if (!pc || !leaf) continue;
+    (pc.children = pc.children || []).push(leaf);
+  }
+  return root;
+}
+
+const spineIndex = new Map();
+function findSpine(id) {
+  if (spineIndex.size === 0 || spineIndex.__data !== DATA) {
+    spineIndex.clear(); spineIndex.__data = DATA;
+    (function w(n){ spineIndex.set(n.id, n); (n.children||[]).forEach(w); })(DATA.tree);
+  }
+  return spineIndex.get(id);
+}
+
+function nodeColor(id) { return isSvc(id) ? "var(--svc)" : isRole(id) ? "var(--role)" : isDep(id) ? "var(--dep)" : "#94a3b8"; }
+function isExpandable(id) {
+  if (isSvc(id)) { const s = findSpine(id); return !!(s && s.children && s.children.length); }
+  if (isRole(id)) { const s = findSpine(id); const ec = extraChildren.get(id); return !!((s && s.children && s.children.length) || (ec && ec.size)); }
+  return false;
+}
+
+function update() {
+  // search matching (uses prebuilt lowercase index — see buildSearchIndex)
+  query = $("search").value.trim();
+  const q = query.toLowerCase();
+  matchIds = new Set(); forceExpand = new Set();
+  if (q) {
+    for (const entry of searchIndex) {
+      if (entry.hay.includes(q)) matchIds.add(entry.id);
+    }
+    for (const id of matchIds) {
+      if (id === ROOT) continue;
+      if (isSvc(id) || isRole(id)) forceExpand.add(id);
+      if (isDep(id)) { const sp = parent.get(id); if (sp) forceExpand.add(sp); else (extraParents.get(id)||new Set()).forEach(p=>forceExpand.add(p)); }
+      let cur = parent.get(id);
+      while (cur && cur !== ROOT) { forceExpand.add(cur); cur = parent.get(cur); }
+    }
+  }
+  let visMatches = 0;
+  if (q) for (const id of matchIds) if (id !== ROOT && visibleByFilter(id)) visMatches++;
+  $("searchMeta").textContent = q ? `${visMatches}` : "";
+  $("gsWrap").classList.toggle("has-value", !!q);
+
+  if (activeTab === "dependencies") computeDepAncestors();
+
+  const disp = buildDisplay();
+  const root = disp ? d3.hierarchy(disp, d => d.children) : null;
+  let nodes = [];
+  if (root) { layout(root); reflowColumns(root); nodes = root.descendants().filter(d => d.data.id !== ROOT); }
+
+  $("canvasEmpty").classList.toggle("show", nodes.length === 0);
+  $("canvasEmptyMsg").textContent = q ? "No nodes match the current search and filters." : "No nodes match the current filters.";
+  if (!nodes.length) { gNodes.selectAll("*").remove(); gLinks.selectAll("*").remove(); return; }
+
+  const shiftY = Math.min(...nodes.map(n => n.y));
+  lastNodes = nodes; lastShiftY = shiftY;
+  const pos = new Map(); nodes.forEach(n => pos.set(n.data.id, { x: n.x, y: n.y - shiftY }));
+
+  // links (spine)
+  const links = [];
+  root.links().forEach(l => {
+    if (l.source.data.id === ROOT || l.target.data.id === ROOT) return;
+    links.push({ key: `${l.source.data.id}>${l.target.data.id}`, source: { x: l.source.x, y: l.source.y - shiftY }, target: { x: l.target.x, y: l.target.y - shiftY }, extra: false });
+  });
+  // links (extra)
+  const linkKeys = new Set(links.map(l => l.key));
+  for (const [depId, parents] of extraParents.entries()) {
+    if (!pos.has(depId)) continue;
+    parents.forEach(p => {
+      if (!pos.has(p)) return;
+      if (!(expanded.has(p) || forceExpand.has(p))) return;
+      const key = `${p}>${depId}`;
+      if (linkKeys.has(key)) return;
+      linkKeys.add(key);
+      links.push({ key, source: pos.get(p), target: pos.get(depId), extra: true });
+    });
+  }
+
+  // Animate only when the scene is small enough for transitions to stay smooth.
+  const animate = nodes.length <= 180;
+  const lsel = gLinks.selectAll("path.link").data(links, d => d.key);
+  const lenter = lsel.enter().append("path")
+    .attr("class", d => `link${d.extra ? " extra" : ""}`)
+    .attr("d", d => linkGen({ source: d.source, target: d.source }));
+  const lmerge = lenter.merge(lsel).attr("class", d => `link${d.extra ? " extra" : ""}`);
+  (animate ? lmerge.transition().duration(200) : lmerge).attr("d", linkGen);
+  if (animate) lsel.exit().transition().duration(150).attr("d", d => linkGen({ source: d.source, target: d.source })).remove();
+  else lsel.exit().remove();
+
+  const nodeClass = d => {
+    const id = d.data.id;
+    let c = "node " + (isSvc(id) || isRole(id) ? "internal" : "leaf");
+    if (matchIds.has(id)) c += " match";
+    if (id === selectedId) c += " sel";
+    if (isExpandable(id)) c += " expandable " + ((expanded.has(id) || forceExpand.has(id)) ? "open" : "collapsed");
+    return c;
+  };
+
+  const nsel = gNodes.selectAll("g.node").data(nodes, d => d.data.id);
+  const enter = nsel.enter().append("g")
+    .attr("class", nodeClass)
+    .attr("transform", d => `translate(${d.y - shiftY},${d.x})`)
+    .on("click", (e, d) => handleNodeClick(d.data.id));
+
+  enter.append("circle").attr("class", "ring").attr("r", R + 3).attr("stroke", d => nodeColor(d.data.id));
+  enter.append("circle").attr("class", "core").attr("r", R).attr("fill", d => nodeColor(d.data.id));
+  enter.append("text").attr("x", LABELX).attr("dy", "0.32em").text(d => d.data.name);
+  // privesc glyph marker after label — skipped on very large scenes, where the
+  // extra per-node <text> + width measurement is the main cost of a full expand.
+  if (nodes.length <= 600) {
+    enter.each(function(d){
+      const pe = peSummary(d.data.id).total;
+      if (pe) d3.select(this).append("text").attr("class","pe-mark")
+        .attr("x", LABELX).attr("dy","0.32em").attr("dx", labelWidthGuess(d.data.name)+8)
+        .attr("fill","var(--crit)").attr("font-size","11px").text("⚠");
+    });
+  }
+
+  const merge = nsel.merge(enter).attr("class", nodeClass);
+  (animate ? merge.transition().duration(200) : merge).attr("transform", d => `translate(${d.y - shiftY},${d.x})`);
+  merge.select("circle.core").attr("fill", d => nodeColor(d.data.id));
+  merge.select("circle.ring").attr("stroke", d => nodeColor(d.data.id));
+  nsel.exit().remove();
+
+  // pan/zoom extents
+  const svgEl = svg.node(), cw = svgEl.clientWidth, ch = svgEl.clientHeight;
+  if (cw > 50 && ch > 50) {
+    const xs = nodes.map(d => d.x), ys = nodes.map(d => d.y - shiftY);
+    const pad = 800;
+    const x0 = Math.min(...ys) - pad - cw, y0 = Math.min(...xs) - pad - ch;
+    const x1 = Math.max(...ys) + pad + cw, y1 = Math.max(...xs) + pad + ch;
+    if ([x0,y0,x1,y1].every(Number.isFinite) && x1 > x0 && y1 > y0) zoom.translateExtent([[x0,y0],[x1,y1]]);
+  }
+
+  if (!update._fit) {
+    if (cw < 50 || ch < 50) { update._tries = (update._tries||0)+1; if (update._tries < 12) requestAnimationFrame(update); return; }
+    update._fit = true;
+    // Anchor at a readable zoom rather than squashing the full column;
+    // offset right so the first column clears the floating legend.
+    const minX = Math.min(...nodes.map(d => d.x));
+    svg.call(zoom.transform, d3.zoomIdentity.translate(300, 80 - minX * 0.9).scale(0.9));
+  }
+  if (selectedId) highlight(selectedId);
+}
+
+// Accurate label width via a cached canvas measurer (matches the node <text>
+// font: 12px/500 var(--sans)). Used for glyph placement and column layout.
+const _measure = (() => {
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = '500 12px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const cache = new Map();
+  return s => {
+    s = String(s);
+    let w = cache.get(s);
+    if (w === undefined) { w = ctx.measureText(s).width; cache.set(s, w); }
+    return w;
+  };
+})();
+function labelWidthGuess(s){ return _measure(s); }
+
+// d3.tree spaces columns by a fixed DY, so a label wider than that column
+// overlaps the next one (e.g. long role names running into dependencies).
+// Reposition each depth's column to start just past the widest label in the
+// column to its left, measuring text so nothing overlaps.
+const COL_GAP = 40; // breathing room between the longest label and the next column
+function reflowColumns(root) {
+  const byDepth = new Map();
+  root.each(d => { (byDepth.get(d.depth) || byDepth.set(d.depth, []).get(d.depth)).push(d); });
+  const maxDepth = Math.max(...byDepth.keys());
+  let colY = 0; // depth 0 (root) sits at 0
+  for (let depth = 0; depth < maxDepth; depth++) {
+    const col = byDepth.get(depth) || [];
+    col.forEach(d => { d.y = colY; });
+    // rightmost pixel reached by any label in this column
+    let widest = 0;
+    for (const d of col) {
+      if (d.data.id === ROOT) continue;
+      let w = LABELX + labelWidthGuess(d.data.name);
+      if (peSummary(d.data.id).total) w += 8 + 13; // trailing ⚠ glyph
+      if (w > widest) widest = w;
+    }
+    colY += Math.max(DY, widest + COL_GAP);
+  }
+  (byDepth.get(maxDepth) || []).forEach(d => { d.y = colY; });
+}
+
+// Count nodes that would be visible if every service/role were expanded,
+// honoring the current filters — without mutating any state.
+function countFullExpansion() {
+  let n = 0;
+  const seenDeps = new Set();
+  for (const svc of DATA.tree.children) {
+    if (!visibleByFilter(svc.id)) continue;
+    n++; // service
+    for (const role of (svc.children || [])) {
+      if (!visibleByFilter(role.id)) continue;
+      n++; // role
+      const deps = new Set();
+      (role.children || []).forEach(d => deps.add(d.id));
+      (extraChildren.get(role.id) || new Set()).forEach(d => deps.add(d));
+      deps.forEach(d => { if (visibleByFilter(d)) seenDeps.add(d); });
+    }
+  }
+  return n + seenDeps.size;
+}
+
+// Threshold above which a full expand is heavy enough to warn about.
+const EXPAND_WARN_AT = 400;
+
+async function expandAll() {
+  const count = countFullExpansion();
+  if (count > EXPAND_WARN_AT) {
+    const ok = await confirmModal({
+      title: "Expand everything?",
+      message: `This expands every service and agent — about <b>${count.toLocaleString()}</b> nodes and all their edges at once. Rendering may stutter for a moment on a graph this large.`,
+      okLabel: "Expand all",
+    });
+    if (!ok) return;
+  }
+  for (const id of node.keys()) if ((isSvc(id) || isRole(id)) && isExpandable(id)) expanded.add(id);
+  update();
+}
+
+function handleNodeClick(id) {
+  if (isExpandable(id)) {
+    if (id === selectedId) { // toggle expand when clicking the already-selected node
+      expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+    } else {
+      expanded.add(id);
+    }
+  }
+  selectedId = id;
+  update();
+  highlight(id);
+  showInspector(id);
+}
+
+function fitView(nodes, shiftY, animate) {
+  const svgEl = svg.node(), cw = svgEl.clientWidth, ch = svgEl.clientHeight;
+  const xs = nodes.map(d => d.x), ys = nodes.map(d => d.y - shiftY);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const w = (maxY - minY) || 1, h = (maxX - minX) || 1;
+  const k = Math.max(0.08, Math.min(1.1, 0.92 * Math.min(cw / (w + 260), ch / (h + 160))));
+  const tx = cw / 2 - k * (minY + maxY) / 2;
+  const ty = ch / 2 - k * (minX + maxX) / 2;
+  const t = d3.zoomIdentity.translate(tx, ty).scale(k);
+  (animate ? svg.transition().duration(400) : svg).call(zoom.transform, t);
+}
+
+function panTo(id) {
+  const target = lastNodes.find(n => n.data.id === id);
+  if (!target) return;
+  const svgEl = svg.node(), cw = svgEl.clientWidth, ch = svgEl.clientHeight;
+  const t = d3.zoomTransform(svgEl);
+  const tx = cw / 2 - t.k * (target.y - lastShiftY);
+  const ty = ch / 2 - t.k * target.x;
+  svg.transition().duration(450).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(t.k));
+}
+
+/* highlight paths from a node */
+function highlight(id) {
+  const aN = new Set([id]); const aL = new Set();
+  const addUp = (from) => { let c = from; while (c) { const p = parent.get(c); if (!p) break; aN.add(p); aL.add(`${p}>${c}`); c = p; } };
+  if (isSvc(id)) {
+    const svc = DATA.tree.children.find(s => s.id === id);
+    (svc ? svc.children : []).forEach(r => {
+      aN.add(r.id); aL.add(`${id}>${r.id}`);
+      (r.children || []).forEach(d => { aN.add(d.id); aL.add(`${r.id}>${d.id}`); });
+      (extraChildren.get(r.id) || new Set()).forEach(d => { aN.add(d); aL.add(`${r.id}>${d}`); });
+    });
+  } else if (isRole(id)) {
+    addUp(id);
+    const svc = DATA.tree.children.find(s => s.id === parent.get(id));
+    const rn = svc && svc.children.find(r => r.id === id);
+    (rn ? rn.children : []).forEach(d => { aN.add(d.id); aL.add(`${id}>${d.id}`); });
+    (extraChildren.get(id) || new Set()).forEach(d => { aN.add(d); aL.add(`${id}>${d}`); });
+  } else if (isDep(id)) {
+    const sp = parent.get(id);
+    if (sp) { aN.add(sp); aL.add(`${sp}>${id}`); addUp(sp); }
+    (extraParents.get(id) || new Set()).forEach(r => { aN.add(r); aL.add(`${r}>${id}`); addUp(r); });
+  }
+  svg.selectAll("g.node").each(function (d) {
+    const on = aN.has(d.data.id);
+    d3.select(this).classed("sel", d.data.id === id).classed("dim", !on);
+  });
+  svg.selectAll("path.link").each(function (d) {
+    const on = aL.has(d.key);
+    d3.select(this).classed("active", on).classed("dim", !on);
+  });
+}
+function clearHighlight() {
+  svg.selectAll("g.node").classed("dim", false).classed("sel", false);
+  svg.selectAll("path.link").classed("active", false).classed("dim", false);
+}
+
+/* ============================================ CSV parsing (client side) */
+function parseCSV(text) {
+  const rows = []; let row = [""], q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i], n = text[i + 1];
+    if (c === '"') { if (q && n === '"') { row[row.length - 1] += '"'; i++; } else q = !q; }
+    else if (c === "," && !q) row.push("");
+    else if ((c === "\n" || c === "\r") && !q) { if (c === "\r" && n === "\n") i++; rows.push(row); row = [""]; }
+    else row[row.length - 1] += c;
+  }
+  if (row.length > 1 || row[0] !== "") rows.push(row);
+  if (rows.length < 2) throw new Error("CSV has no data rows.");
+  const head = rows[0].map(h => h.trim().toLowerCase());
+  const ci = { svc: head.indexOf("source service"), role: head.indexOf("role"), perm: head.indexOf("permission"), dep: head.indexOf("dependency") };
+  if (Object.values(ci).some(i => i < 0)) throw new Error("Missing columns. Need: Source Service, Role, Permission, Dependency");
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i]; if (r.length < 4) continue;
+    const t = k => (r[ci[k]] || "").trim();
+    const svc = t("svc"), role = t("role"), perm = t("perm"), dep = t("dep");
+    if (svc && role && perm && dep) out.push([svc, role, perm, dep]);
+  }
+  return out;
+}
+function buildBundle(rows) {
+  const services = new Set(), permsByRole = {}, permsByDep = {}, depsByRole = {}, allPerms = new Set();
+  rows.forEach(([svc, role, perm, dep]) => {
+    services.add(svc); allPerms.add(perm);
+    const rid = `role:${svc}:${role}`, did = `dep:${dep}`;
+    (permsByRole[rid] = permsByRole[rid] || new Set()).add(perm);
+    (permsByDep[did] = permsByDep[did] || new Set()).add(perm);
+    (depsByRole[rid] = depsByRole[rid] || new Set()).add(did);
+  });
+  const svcSorted = [...services].sort();
+  const allDeps = [...new Set(Object.values(depsByRole).flatMap(s => [...s]))].sort();
+  const rolesSorted = Object.keys(depsByRole).sort();
+  const primary = {};
+  allDeps.forEach(d => { primary[d] = rolesSorted.find(r => depsByRole[r].has(d)); });
+  const rolesBySvc = {};
+  Object.keys(depsByRole).forEach(rid => { const s = rid.split(":")[1]; (rolesBySvc[s] = rolesBySvc[s] || []).push(rid); });
+  const tree = { id: ROOT, name: "Root", children: [] };
+  svcSorted.forEach(svc => {
+    const sn = { id: `svc:${svc}`, name: svc, children: [] };
+    (rolesBySvc[svc] || []).sort().forEach(rid => {
+      const rn = { id: rid, name: rid.split(":").slice(2).join(":"), children: [] };
+      [...depsByRole[rid]].sort().forEach(d => { if (primary[d] === rid) rn.children.push({ id: d, name: d.split(":")[1] }); });
+      sn.children.push(rn);
+    });
+    tree.children.push(sn);
+  });
+  const extra = [];
+  Object.entries(depsByRole).forEach(([rid, deps]) => deps.forEach(d => { if (primary[d] !== rid) extra.push({ source: rid, target: d }); }));
+  extra.sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target));
+  const perms = {};
+  Object.entries(permsByRole).forEach(([k, v]) => perms[k] = [...v].sort());
+  Object.entries(permsByDep).forEach(([k, v]) => perms[k] = [...v].sort());
+  const report = { rows: rows.length, services: svcSorted.length, roles: Object.keys(depsByRole).length, unique_deps: allDeps.length, unique_perms: allPerms.size, extra_links: extra.length };
+  return { tree, extra, perms, report };
+}
+
+/* ============================================ wiring */
+function bindUI() {
+  // search (debounced — keystrokes shouldn't each trigger a full relayout)
+  const s = $("search");
+  const debouncedUpdate = debounce(update, 160);
+  const debouncedFilterRender = debounce(v => { filterQuery = v; renderFilters(); }, 120);
+  s.addEventListener("input", debouncedUpdate);
+  $("searchClear").addEventListener("click", () => { s.value = ""; update(); s.focus(); });
+
+  // tabs
+  document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
+    activeTab = t.dataset.tab;
+    document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === t));
+    renderFilters(); update();
+  }));
+  $("fAll").addEventListener("click", () => bulkFilter(true));
+  $("fNone").addEventListener("click", () => bulkFilter(false));
+  $("filterSearch").addEventListener("input", e => {
+    $("filterSearchWrap").classList.toggle("has-value", !!e.target.value);
+    debouncedFilterRender(e.target.value);
+  });
+  $("filterClear").addEventListener("click", () => {
+    const fs = $("filterSearch");
+    fs.value = ""; filterQuery = "";
+    $("filterSearchWrap").classList.remove("has-value");
+    renderFilters(); fs.focus();
+  });
+  $("filterList").addEventListener("change", onFilterChange);
+
+  // expand/collapse
+  $("btnExpand").addEventListener("click", expandAll);
+  $("btnCollapse").addEventListener("click", () => { expanded.clear(); expanded.add(ROOT); selectedId = null; closeInspector(); update(); });
+
+  // zoom
+  $("zIn").addEventListener("click", () => svg.transition().duration(180).call(zoom.scaleBy, 1.3));
+  $("zOut").addEventListener("click", () => svg.transition().duration(180).call(zoom.scaleBy, 0.75));
+  $("zFit").addEventListener("click", () => { if (lastNodes.length) fitView(lastNodes, lastShiftY, true); });
+
+  // inspector
+  $("inspClose").addEventListener("click", closeInspector);
+
+  // click empty canvas → defocus (close inspector, clear selection). Track the
+  // press-to-release delta so a pan-drag (which also ends in a click) is ignored.
+  // Use pointerdown, which d3-zoom does not intercept — its mousedown handler
+  // calls stopImmediatePropagation, so a mousedown listener here never fires.
+  const svgEl = svg.node();
+  let downX = 0, downY = 0;
+  svgEl.addEventListener("pointerdown", e => { downX = e.clientX; downY = e.clientY; });
+  svgEl.addEventListener("click", e => {
+    if (e.target.closest && e.target.closest("g.node")) return;      // node has its own handler
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 4) return; // was a pan-drag
+    if (selectedId || $("inspector").classList.contains("open")) closeInspector();
+  });
+
+  // confirm modal
+  $("confirmOk").addEventListener("click", () => closeConfirm(true));
+  $("confirmCancel").addEventListener("click", () => closeConfirm(false));
+  $("confirmBackdrop").addEventListener("click", e => { if (e.target === e.currentTarget) closeConfirm(false); });
+
+  // upload
+  $("btnUpload").addEventListener("click", () => $("csvInput").click());
+  $("csvInput").addEventListener("change", e => { if (e.target.files[0]) loadFile(e.target.files[0]); e.target.value = ""; });
+  // drag & drop onto canvas
+  const main = $("main");
+  ["dragover", "dragenter"].forEach(ev => main.addEventListener(ev, e => { e.preventDefault(); }));
+  main.addEventListener("drop", e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+
+  // export
+  $("btnExport").addEventListener("click", exportJSON);
+
+  // help
+  $("btnHelp").addEventListener("click", showHelp);
+
+  // keyboard
+  document.addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") {
+      if (e.key === "Escape") { e.target.blur(); if (e.target.id === "search") { e.target.value = ""; update(); } }
+      return;
+    }
+    if (e.key === "Escape" && $("confirmBackdrop").classList.contains("show")) { closeConfirm(false); return; }
+    if (e.key === "/") { e.preventDefault(); s.focus(); }
+    else if (e.key === "Escape") { closeInspector(); }
+    else if (e.key === "+" || e.key === "=") svg.transition().duration(150).call(zoom.scaleBy, 1.3);
+    else if (e.key === "-" || e.key === "_") svg.transition().duration(150).call(zoom.scaleBy, 0.75);
+    else if (e.key === "0") { if (lastNodes.length) fitView(lastNodes, lastShiftY, true); }
+    else if (e.key === "e" || e.key === "E") $("btnExpand").click();
+    else if (e.key === "c" || e.key === "C") $("btnCollapse").click();
+    else if (e.key === "?") showHelp();
+  });
+
+  // fade hint
+  setTimeout(() => { const h = $("hint"); if (h) h.style.opacity = "0"; }, 6000);
+
+  window.addEventListener("resize", () => { /* keep transform; user can hit fit */ });
+  window.addEventListener("error", e => toast("Runtime error: " + e.message, "error"));
+}
+
+function loadFile(file) {
+  if (!/\.csv$/i.test(file.name)) { toast("Please choose a .csv file.", "error"); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const rows = parseCSV(reader.result);
+      if (!rows.length) { toast("No valid rows found in CSV.", "error"); return; }
+      indexData(buildBundle(rows));
+      toast(`Loaded ${rows.length.toLocaleString()} rows from ${file.name}.`);
+    } catch (err) { toast("CSV error: " + err.message, "error"); }
+  };
+  reader.onerror = () => toast("Could not read file.", "error");
+  reader.readAsText(file);
+}
+
+function exportJSON() {
+  const blob = new Blob([JSON.stringify(DATA, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = "agentmap-dataset.json"; a.click();
+  URL.revokeObjectURL(url);
+  toast("Exported dataset as JSON.");
+}
+
+function showHelp() {
+  const body = $("inspBody");
+  $("inspBadge").className = "badge service";
+  $("inspBadge").querySelector(".t").textContent = "About";
+  $("inspName").textContent = "AgentMap";
+  $("inspId").textContent = "GCP service-agent permission explorer";
+  body.innerHTML = `
+    <div class="sec"><h3>What this shows</h3>
+      <p style="font-size:13px;color:var(--text-2);line-height:1.6">Google Cloud creates <b>service agents</b> — Google-managed identities that act on your behalf. Each is granted a role whose permissions often reach into <i>other</i> services. This map traces <b style="color:var(--svc)">service</b> → <b style="color:var(--role)">service agent</b> → <b style="color:var(--dep)">dependency</b> so you can see the cross-service surface an agent already holds.</p></div>
+    <div class="sec"><h3>Escalation spotlight</h3>
+      <p style="font-size:13px;color:var(--text-2);line-height:1.6">The <span style="color:var(--crit)">⚠</span> glyph and the <b>Escalation</b> filter flag permissions that are most useful for privilege escalation — impersonation &amp; token minting (<code style="font-family:var(--mono);font-size:11px">actAs</code>, <code style="font-family:var(--mono);font-size:11px">getAccessToken</code>), <code style="font-family:var(--mono);font-size:11px">setIamPolicy</code>, key creation, secret access, and deploy-with-identity. These are leads to investigate, not confirmed findings.</p></div>
+    <div class="sec"><h3>Shortcuts</h3>
+      <div style="display:grid;grid-template-columns:auto 1fr;gap:7px 14px;font-size:12.5px;color:var(--text-2)">
+        <kbd>/</kbd><span>Focus search</span>
+        <kbd>e</kbd><span>Expand all</span>
+        <kbd>c</kbd><span>Collapse all</span>
+        <kbd>+ / −</kbd><span>Zoom in / out</span>
+        <kbd>0</kbd><span>Fit to screen</span>
+        <kbd>Esc</kbd><span>Close panel / clear search</span>
+      </div></div>
+    <div class="sec"><h3>Your own data</h3>
+      <p style="font-size:13px;color:var(--text-2);line-height:1.6">Click <b>Load CSV</b> (or drag a file onto the canvas) to map any permission inventory. Columns required: <code style="font-family:var(--mono);font-size:11px">Source Service, Role, Permission, Dependency</code>. Everything runs locally in your browser — nothing is uploaded.</p></div>
+  `;
+  $("inspector").classList.add("open");
+}
+
+/* small kbd style injected for help panel */
+const st = document.createElement("style");
+st.textContent = `#inspBody kbd{font-family:var(--mono);font-size:11px;background:rgba(255,255,255,.07);border:1px solid var(--border);border-radius:5px;padding:2px 7px;color:var(--text);justify-self:start}#inspBody code{background:rgba(255,255,255,.05);border-radius:4px;padding:1px 4px}`;
+document.head.appendChild(st);
+
+/* ============================================ boot */
+function boot() {
+  if (typeof d3 === "undefined") { toast("D3 failed to load — graph unavailable.", "error"); return; }
+  let bundle;
+  try { bundle = JSON.parse($("data-bundle").textContent); }
+  catch (e) { toast("Embedded data failed to parse: " + e.message, "error"); return; }
+  DEFAULT = bundle;
+  bindUI();
+  indexData(bundle);
+}
+boot();
+})();
+</script>
+</body>
+</html>

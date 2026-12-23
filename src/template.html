@@ -446,7 +446,8 @@ aside#inspector.open { transform: translateX(0); }
 .node.expandable.collapsed .ring { stroke-dasharray: 2.5 2; }
 .node text {
   font-size: 12px; font-weight: 500; fill: var(--text-2); font-family: var(--sans);
-  pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round;
+  user-select: none; -webkit-user-select: none;
+  paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round;
   transition: fill .15s, font-weight .15s;
 }
 .node .pe-mark { font-family: var(--sans); }
@@ -614,7 +615,7 @@ path.link.dim { stroke-opacity: .06; }
       <button id="zFit" title="Fit to screen (0)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
     </div>
 
-    <div class="hint" id="hint">Click a node to expand · click again to inspect · drag to pan · scroll to zoom</div>
+    <div class="hint" id="hint">Click a node to expand &amp; inspect · click again to collapse · drag to pan · scroll to zoom</div>
 
     <div class="canvas-empty" id="canvasEmpty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
@@ -1292,7 +1293,11 @@ function update() {
   const links = [];
   root.links().forEach(l => {
     if (l.source.data.id === ROOT || l.target.data.id === ROOT) return;
-    links.push({ key: `${l.source.data.id}>${l.target.data.id}`, source: { x: l.source.x, y: l.source.y - shiftY }, target: { x: l.target.x, y: l.target.y - shiftY }, extra: false });
+    // A dependency reaching its primary parent is a spine edge; any other
+    // parent→dep pair is a secondary edge even when it's the only one expanded.
+    const sId = l.source.data.id, tId = l.target.data.id;
+    const isExtra = !!(extraParents.get(tId) && extraParents.get(tId).has(sId));
+    links.push({ key: `${sId}>${tId}`, source: { x: l.source.x, y: l.source.y - shiftY }, target: { x: l.target.x, y: l.target.y - shiftY }, extra: isExtra });
   });
   // links (extra)
   const linkKeys = new Set(links.map(l => l.key));
@@ -1660,7 +1665,7 @@ function bindUI() {
 
   // keyboard
   document.addEventListener("keydown", e => {
-    if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") {
+    if (e.target.matches && e.target.matches("input[type=text], input[type=search], textarea")) {
       if (e.key === "Escape") { e.target.blur(); if (e.target.id === "search") { e.target.value = ""; update(); } }
       return;
     }

@@ -42,7 +42,7 @@ Host it by dropping the file on GitHub Pages, Cloud Storage, or any static host.
 
 ## Using it
 
-- **Click a node** to expand its children; click again to inspect it.
+- **Click a node** to expand and inspect it; click again to collapse it.
 - **Inspector** (right panel): connections, an escalation summary, and a
   searchable, grouped permission list.
 - **Search** (<kbd>/</kbd>) matches service, agent, and dependency names *and*
